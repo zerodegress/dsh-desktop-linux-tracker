@@ -12,14 +12,14 @@ Node.js >= 22.19 与 pnpm 12。
 
 ```bash
 pnpm install
-pnpm run dev        # 构建前端并启动 wrangler dev（http://127.0.0.1:8787）
+pnpm run dev        # 启动 cf dev（Vite 开发服务器 + Worker，自动打印本地地址）
 pnpm run check      # oxlint + typecheck + 单元测试 + 构建
-pnpm run test:e2e   # 离线端到端测试（mock 上游 + wrangler dev + Chromium）
+pnpm run test:e2e   # 离线端到端测试（mock 上游 + cf dev + Chromium）
 pnpm run test:live  # 对真实官方 CDN 与 GitHub API 的活体冒烟
 pnpm run deploy     # 构建并部署到 Cloudflare Workers
 ```
 
-部署前需创建 KV namespace，并把 `wrangler.jsonc` 中绑定为 `TRACKER_KV` 的占位 id 替换为真实 id；可选：用 `wrangler secret put GITHUB_TOKEN` 配置 GitHub Token。
+部署前需用 `cf auth login` 登录（或设置 `CLOUDFLARE_API_TOKEN`），用 `cf kv namespaces create --title TRACKER_KV` 创建 KV namespace，并把 `cloudflare.config.ts` 中 `TRACKER_KV` 的占位 id 替换为真实 id；可选：用 `echo "$GITHUB_TOKEN" | cf workers secrets update GITHUB_TOKEN --worker dsh-desktop-linux-tracker --type secret_text` 配置 GitHub Token。
 
 ## API
 

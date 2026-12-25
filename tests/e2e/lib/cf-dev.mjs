@@ -1,11 +1,13 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
-export const SCHEDULED_URL_PATH = '/cdn-cgi/local/scheduled?format=json&cron=*+*+*+*+*';
+export const WORKER_NAME = 'dsh-desktop-linux-tracker';
+export const SCHEDULED_API_PATH = '/cdn-cgi/local/explorer/api/local/scheduled';
+export const SCHEDULED_CRON = '*/30 * * * *';
 
 export function sleep(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
@@ -25,19 +27,18 @@ export function getFreePort() {
   });
 }
 
-export async function startWranglerDev({
+export async function startCfDev({
   root = REPO_ROOT,
   persistDir,
-  vars = {},
   env = {},
   readyTimeoutMs = 30000,
   extraArgs = [],
   port,
 } = {}) {
-  if (!persistDir) throw new Error('startWranglerDev requires persistDir');
-  const wranglerEntry = join(root, 'node_modules/wrangler/bin/wrangler.js');
-  if (!existsSync(wranglerEntry)) {
-    throw new Error(`wrangler is not installed at ${wranglerEntry}; run pnpm install (scaffold-dev)`);
+  if (!persistDir) throw new Error('startCfDev requires persistDir');
+  const cfEntry = join(root, 'node_modules/cf/bin/cf');
+  if (!existsSync(cfEntry)) {
+    throw new Error(`cf is not installed at ${cfEntry}; run pnpm install`);
   }
 
   const runtimeHome = join(dirname(persistDir), 'home');
@@ -49,23 +50,16 @@ export async function startWranglerDev({
     runtime: join(runtimeHome, 'run'),
   };
   for (const dir of [persistDir, runtimeHome, ...Object.values(xdg)]) mkdirSync(dir, { recursive: true });
+  chmodSync(xdg.runtime, 0o700);
 
   const listenPort = port ?? (await getFreePort());
-  let inspectorPort = await getFreePort();
-  while (inspectorPort === listenPort) inspectorPort = await getFreePort();
-
   const args = [
-    wranglerEntry,
+    cfEntry,
     'dev',
-    '--ip', '127.0.0.1',
+    '--',
     '--port', String(listenPort),
-    '--inspector-port', String(inspectorPort),
-    '--local',
-    '--test-scheduled',
-    '--persist-to', persistDir,
-    '--show-interactive-dev-session=false',
-    '--log-level', 'info',
-    ...Object.entries(vars).flatMap(([key, value]) => ['--var', `${key}:${value}`]),
+    '--strictPort',
+    '--host', '127.0.0.1',
     ...extraArgs,
   ];
 
@@ -80,7 +74,8 @@ export async function startWranglerDev({
     CI: '1',
     NO_COLOR: '1',
     FORCE_COLOR: '0',
-    WRANGLER_SEND_METRICS: 'false',
+    TRACKER_PERSIST_STATE: persistDir,
+    TRACKER_INSPECTOR_PORT: 'false',
     ...env,
   };
 
@@ -92,7 +87,6 @@ export async function startWranglerDev({
   });
 
   const logs = [];
-  const collected = [];
   let exited = false;
   let exitInfo = null;
   const pushLog = (chunk) => {
@@ -104,8 +98,8 @@ export async function startWranglerDev({
   };
   proc.stdout?.setEncoding('utf8');
   proc.stderr?.setEncoding('utf8');
-  proc.stdout?.on('data', (c) => { collected.push(String(c)); pushLog(c); });
-  proc.stderr?.on('data', (c) => { collected.push(String(c)); pushLog(c); });
+  proc.stdout?.on('data', (c) => { pushLog(c); });
+  proc.stderr?.on('data', (c) => { pushLog(c); });
   proc.once('error', (err) => { exited = true; exitInfo = { code: null, signal: null, error: err.message }; pushLog(`spawn error: ${err.message}`); });
   proc.once('exit', (code, signal) => { exited = true; exitInfo = { code, signal }; });
   const killOnParentExit = () => {
@@ -142,7 +136,7 @@ export async function startWranglerDev({
   while (Date.now() < deadline) {
     if (exited || proc.exitCode !== null) {
       await stop();
-      throw new Error(`wrangler dev exited before becoming ready (code=${exitInfo?.code ?? proc.exitCode}, signal=${exitInfo?.signal ?? proc.signalCode})\n--- wrangler log tail ---\n${tail(50)}`);
+      throw new Error(`cf dev exited before becoming ready (code=${exitInfo?.code ?? proc.exitCode}, signal=${exitInfo?.signal ?? proc.signalCode})\n--- cf dev log tail ---\n${tail(50)}`);
     }
     try {
       const res = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(2000) });
@@ -157,13 +151,12 @@ export async function startWranglerDev({
   if (!ready) {
     const logTail = tail(60);
     await stop();
-    throw new Error(`wrangler dev not ready within ${readyTimeoutMs}ms (${lastError?.message ?? 'no response'})\n--- wrangler log tail ---\n${logTail}`);
+    throw new Error(`cf dev not ready within ${readyTimeoutMs}ms (${lastError?.message ?? 'no response'})\n--- cf dev log tail ---\n${logTail}`);
   }
 
   return {
     url: baseUrl,
     port: listenPort,
-    inspectorPort,
     pid: proc.pid,
     logs: () => logs.slice(),
     tail,
@@ -171,10 +164,22 @@ export async function startWranglerDev({
   };
 }
 
-export async function triggerScheduled(baseUrl, { timeoutMs = 15000 } = {}) {
-  const res = await fetch(`${baseUrl}${SCHEDULED_URL_PATH}`, { signal: AbortSignal.timeout(timeoutMs) });
+export async function triggerScheduled(
+  baseUrl,
+  { worker = WORKER_NAME, cron = SCHEDULED_CRON, timeoutMs = 30000 } = {},
+) {
+  const url = `${baseUrl}${SCHEDULED_API_PATH}?worker=${encodeURIComponent(worker)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ cron }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   const text = await res.text();
-  return { status: res.status, text };
+  let json = null;
+  try { json = JSON.parse(text); } catch { json = null; }
+  const ok = res.status === 200 && json?.success === true;
+  return { status: res.status, text, json, ok };
 }
 
 export async function waitForSynced(baseUrl, { timeoutMs = 45000, afterStateUpdatedAt = null } = {}) {

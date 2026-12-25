@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { API_PREFIX, SEED_BUILDS, cdnAppImageUrl, cdnFeedUrl } from '../src/shared/constants.ts';
-import { REPO_ROOT, startWranglerDev, triggerScheduled, waitForSynced } from '../tests/e2e/lib/wrangler-dev.mjs';
+import { REPO_ROOT, startCfDev, triggerScheduled, waitForSynced } from '../tests/e2e/lib/cf-dev.mjs';
 import { createReporter, eq, includes, matches, ok, short } from '../tests/e2e/lib/report.mjs';
 
 const P = API_PREFIX;
@@ -25,21 +25,15 @@ function pathOf(url) {
 
 async function main() {
   const reporter = createReporter();
-  const indexFile = join(REPO_ROOT, 'dist', 'client', 'index.html');
-  if (!existsSync(indexFile)) {
-    reporter.fail('[live] dist/client/index.html exists', `missing ${indexFile}; run pnpm run build first`);
-    reporter.summary();
-    return 1;
-  }
   const scratch = join(REPO_ROOT, '.scratch', `live-${process.pid}`);
   rmSync(scratch, { recursive: true, force: true });
   const persistDir = join(scratch, 'persist');
   mkdirSync(persistDir, { recursive: true });
-  let wrangler = null;
+  let cfDev = null;
   const stop = async () => {
-    if (wrangler) {
-      const current = wrangler;
-      wrangler = null;
+    if (cfDev) {
+      const current = cfDev;
+      cfDev = null;
       try { await current.stop(); } catch { }
     }
     try { rmSync(scratch, { recursive: true, force: true }); } catch { }
@@ -50,18 +44,19 @@ async function main() {
 
   try {
     try {
-      wrangler = await startWranglerDev({ root: REPO_ROOT, persistDir, vars: { PROBE_BUDGET: '8' }, readyTimeoutMs: 45000 });
+      cfDev = await startCfDev({ root: REPO_ROOT, persistDir, env: { TRACKER_PROBE_BUDGET: '8' }, readyTimeoutMs: 45000 });
     } catch (err) {
-      reporter.fail('[live] wrangler dev starts with real upstream defaults', err?.message ?? String(err));
+      reporter.fail('[live] cf dev starts with real upstream defaults', err?.message ?? String(err));
       reporter.summary();
       return 1;
     }
-    reporter.pass('[live] wrangler dev started (real vars, PROBE_BUDGET=8)', wrangler.url);
-    const baseUrl = wrangler.url;
+    reporter.pass('[live] cf dev started (real vars, PROBE_BUDGET=8)', cfDev.url);
+    const baseUrl = cfDev.url;
 
     try {
       const sched = await triggerScheduled(baseUrl);
       eq(sched.status, 200, 'scheduled trigger status');
+      ok(sched.ok, 'scheduled trigger success');
       const health = await waitForSynced(baseUrl, { timeoutMs: 90000 });
       reporter.pass('[live] real sync completed via scheduled trigger', `state updated ${health.state_updated_at}`);
     } catch (err) {

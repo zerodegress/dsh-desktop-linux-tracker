@@ -10,7 +10,7 @@ import {
   ALPHA, ALPHA_SHA512, DEVELOP_VERSIONS, HIDDEN_BUILD_VERSIONS, HIDDEN_SEED, NIGHTLY_VERSIONS,
   OVERVIEW_PATH, PROBE_BUILD, RELEASES,
 } from '../e2e/lib/fixture-expectations.mjs';
-import { REPO_ROOT } from '../e2e/lib/wrangler-dev.mjs';
+import { REPO_ROOT } from '../e2e/lib/cf-dev.mjs';
 import { createReporter, deepEq, eq, includes, matches, ok, short } from '../e2e/lib/report.mjs';
 
 const CHROMIUM = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
@@ -524,7 +524,7 @@ if (isMain) {
   try {
     let baseUrl = args.base || process.env.E2E_BASE_URL || null;
     if (!baseUrl) {
-      console.log('No --base given; starting hermetic mock upstream + wrangler dev stack...');
+      console.log('No --base given; starting hermetic mock upstream + cf dev stack...');
       const { startE2EStack } = await import('../e2e/lib/stack.mjs');
       stack = await startE2EStack({ label: 'smoke' });
       baseUrl = stack.baseUrl;

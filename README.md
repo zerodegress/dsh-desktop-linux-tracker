@@ -12,14 +12,14 @@ Node.js >= 22.19 and pnpm 12.
 
 ```bash
 pnpm install
-pnpm run dev        # build the web UI and start wrangler dev on http://127.0.0.1:8787
+pnpm run dev        # start cf dev (Vite dev server + Worker; prints the local URL)
 pnpm run check      # oxlint + typecheck + unit tests + build
-pnpm run test:e2e   # hermetic end-to-end tests (mock upstream + wrangler dev + Chromium)
+pnpm run test:e2e   # hermetic end-to-end tests (mock upstream + cf dev + Chromium)
 pnpm run test:live  # live smoke test against the official CDN and GitHub API
-pnpm run deploy     # build and deploy with wrangler
+pnpm run deploy     # build and deploy with cf
 ```
 
-Before deploying, create a KV namespace and replace the placeholder id bound as `TRACKER_KV` in `wrangler.jsonc`. Optional: set a GitHub token with `wrangler secret put GITHUB_TOKEN`.
+Before deploying, sign in with `cf auth login` (or set `CLOUDFLARE_API_TOKEN`), create a KV namespace with `cf kv namespaces create --title TRACKER_KV`, and replace the placeholder id of `TRACKER_KV` in `cloudflare.config.ts`. Optional: set a GitHub token with `echo "$GITHUB_TOKEN" | cf workers secrets update GITHUB_TOKEN --worker dsh-desktop-linux-tracker --type secret_text`.
 
 ## API
 

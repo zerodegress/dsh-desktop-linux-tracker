@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import semver from 'semver';
 import {
@@ -14,7 +13,7 @@ import {
 import { MOCK_REPO } from './lib/mock-upstream.mjs';
 import { createReporter, deepEq, eq, includes, matches, ok, short } from './lib/report.mjs';
 import { startE2EStack } from './lib/stack.mjs';
-import { REPO_ROOT, triggerScheduled, waitForSynced } from './lib/wrangler-dev.mjs';
+import { REPO_ROOT, triggerScheduled, waitForSynced } from './lib/cf-dev.mjs';
 import { runBrowserSmoke } from '../browser/smoke.mjs';
 
 const P = API_PREFIX;
@@ -90,13 +89,6 @@ function isoEquals(actual, expectedIso, label) {
 async function main() {
   const reporter = createReporter();
   const shotsDir = join(REPO_ROOT, '.scratch', 'screenshots');
-  const indexFile = join(REPO_ROOT, 'dist', 'client', 'index.html');
-  if (!existsSync(indexFile)) {
-    reporter.fail('[setup] dist/client/index.html exists', `missing ${indexFile}; run pnpm run build first (test:e2e builds before this script)`);
-    reporter.summary();
-    return 1;
-  }
-  reporter.pass('[setup] dist/client/index.html exists');
 
   let stack = null;
   const cleanup = async () => {
@@ -113,12 +105,12 @@ async function main() {
     try {
       stack = await startE2EStack({ label: 'e2e' });
     } catch (err) {
-      reporter.fail('[setup] mock upstream + wrangler dev + scheduled sync', err?.message ?? String(err));
+      reporter.fail('[setup] mock upstream + cf dev + scheduled sync', err?.message ?? String(err));
       reporter.note('browser and API checks skipped because the stack failed to start');
       reporter.summary();
       return 1;
     }
-    reporter.pass('[setup] mock upstream + wrangler dev started, scheduled sync completed', `wrangler ${stack.baseUrl}`);
+    reporter.pass('[setup] mock upstream + cf dev started, scheduled sync completed', `cf dev ${stack.baseUrl}`);
 
     const { baseUrl, mock } = stack;
     const origin = new URL(baseUrl).origin;
@@ -710,6 +702,7 @@ async function main() {
     try {
       const second = await triggerScheduled(baseUrl);
       eq(second.status, 200, 'second scheduled trigger status');
+      ok(second.ok, 'second scheduled trigger success');
       await waitForSynced(baseUrl, { timeoutMs: 45000, afterStateUpdatedAt: beforeStateUpdatedAt });
       const res2 = await fetch(`${baseUrl}${OVERVIEW_PATH}`);
       eq(res2.status, 200, 'overview status after second sync');
@@ -837,30 +830,39 @@ async function main() {
         const links = [...res.text.matchAll(/<link[^>]+href="([^"]+)"/gi)].map((m) => m[1]);
         return [...scripts, ...links];
       })();
-      ok(refs.some((r) => r.endsWith('.js')), `index.html must reference a built JS module; refs=${short(refs)}`);
+      ok(refs.some((r) => r.endsWith('.js') || r.endsWith('.tsx')), `index.html must reference a local JS module; refs=${short(refs)}`);
       for (const ref of refs) ok(!(ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('//')), `external asset reference in index.html: ${ref}`);
     });
 
-    await reporter.check('[static] built JS/CSS/favicon assets load 200 same-origin; CSS has no external imports/urls', async () => {
+    await reporter.check('[static] JS/CSS/favicon assets load 200 same-origin; CSS has no external imports/urls', async () => {
       const indexRes = await call('/');
-      const refs = await (async () => {
-        const scripts = [...indexRes.text.matchAll(/<script[^>]+src="([^"]+)"/gi)].map((m) => m[1]);
-        const links = [...indexRes.text.matchAll(/<link[^>]+href="([^"]+)"/gi)].map((m) => m[1]);
-        return [...scripts, ...links].filter((r) => r.startsWith('/assets/') || r === '/favicon.svg');
-      })();
-      ok(refs.length > 0, 'index.html references no built assets');
+      const scripts = [...indexRes.text.matchAll(/<script[^>]+src="([^"]+)"/gi)].map((m) => m[1]);
+      const links = [...indexRes.text.matchAll(/<link[^>]+href="([^"]+)"/gi)].map((m) => m[1]);
+      const moduleRefs = scripts.filter((r) => r.startsWith('/') && r !== '/@vite/client');
+      ok(moduleRefs.some((r) => r === '/src/web/main.tsx' || r.endsWith('.js')), `index.html references no local JS module; scripts=${short(scripts)}`);
       let jsCount = 0;
-      let cssCount = 0;
-      for (const ref of refs) {
+      for (const ref of moduleRefs) {
         const res = await call(ref);
         eq(res.status, 200, `GET ${ref} status`);
         const ct = (res.headers.get('content-type') ?? '').toLowerCase();
-        if (ref.endsWith('.js')) { jsCount += 1; ok(ct.includes('javascript'), `JS content-type for ${ref}; got ${short(ct)}`); ok(res.text.length > 1000, `${ref} suspiciously small`); }
-        else if (ref.endsWith('.css')) { cssCount += 1; ok(ct.includes('text/css'), `CSS content-type for ${ref}; got ${short(ct)}`); ok(!/@import/i.test(res.text), `${ref} must not @import external CSS`); ok(!/url\(\s*['"]?https?:/i.test(res.text), `${ref} must not reference external url(http...)`); }
-        else if (ref === '/favicon.svg') { ok(ct.includes('image/svg+xml'), `favicon content-type; got ${short(ct)}`); includes(res.text, '<svg', 'favicon.svg is an SVG'); }
+        jsCount += 1;
+        ok(ct.includes('javascript'), `JS content-type for ${ref}; got ${short(ct)}`);
+        ok(res.text.length > 1000, `${ref} suspiciously small`);
       }
+      const cssRef = '/src/web/styles.css?direct';
+      const cssRes = await call(cssRef);
+      eq(cssRes.status, 200, `GET ${cssRef} status`);
+      ok((cssRes.headers.get('content-type') ?? '').toLowerCase().includes('text/css'), `CSS content-type for ${cssRef}; got ${short(cssRes.headers.get('content-type'))}`);
+      ok(!/@import/i.test(cssRes.text), `${cssRef} must not @import external CSS`);
+      ok(!/url\(\s*['"]?https?:/i.test(cssRes.text), `${cssRef} must not reference external url(http...)`);
+      const faviconLink = links.find((r) => r === '/favicon.svg');
+      ok(faviconLink, `favicon link missing; links=${short(links)}`);
+      const faviconRes = await call('/favicon.svg');
+      eq(faviconRes.status, 200, 'GET /favicon.svg status');
+      ok((faviconRes.headers.get('content-type') ?? '').toLowerCase().includes('image/svg+xml'), `favicon content-type; got ${short(faviconRes.headers.get('content-type'))}`);
+      includes(faviconRes.text, '<svg', 'favicon.svg is an SVG');
       ok(jsCount >= 1, 'at least one JS asset loaded');
-      return `${jsCount} js, ${cssCount} css, favicon`;
+      return `${jsCount} js, 1 css, favicon`;
     });
 
     await reporter.check('[static] SPA fallback: /history (and /some/deep/route) -> 200 text/html index', async () => {
