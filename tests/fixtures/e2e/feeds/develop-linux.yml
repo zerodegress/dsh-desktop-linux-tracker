@@ -1,0 +1,10 @@
+version: 0.4.0-alpha.1
+files:
+  - url: '{{MOCK_ORIGIN}}/dsh-desk/bin/linux-x64/develop/deepseek-harness-0.4.0-alpha.1-linux-x86_64.AppImage'
+    sha512: 'CAFqdnhiWgK2kc3AyopoNbNhp0RpfJhr3eZT35i9WPnNhTOGW0/y5cyw4o7jgvZoKzpeaI7vHujshUgEdvAU4A=='
+    size: 411320769
+    blockMapSize: 205000
+path: deepseek-harness-0.4.0-alpha.1-linux-x86_64.AppImage
+sha512: 'CAFqdnhiWgK2kc3AyopoNbNhp0RpfJhr3eZT35i9WPnNhTOGW0/y5cyw4o7jgvZoKzpeaI7vHujshUgEdvAU4A=='
+releaseDate: '2026-12-23T13:24:42.988Z'
+stagingPercentage: 100

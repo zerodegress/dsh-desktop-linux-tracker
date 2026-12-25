@@ -1,0 +1,28 @@
+{
+  "total_count": 2,
+  "incomplete_results": false,
+  "items": [
+    {
+      "id": 501,
+      "title": "Linux AppImage 0.3.0-rc.4.20261218.27 无法启动",
+      "body": "我在讨论里找到的下载地址是 https://download.deepseek.com/dsh-desk/bin/linux-x64/deepseek-harness-0.3.0-rc.4.20261218.27-linux-x86_64.AppImage ，但当前 feed 里没有这个版本。",
+      "html_url": "https://github.com/deepseek-ai/deepseek-harness/issues/501",
+      "user": {
+        "login": "fixture-user"
+      },
+      "state": "open",
+      "pull_request": null
+    },
+    {
+      "id": 502,
+      "title": "Old dated build still online?",
+      "body": "Found https://download.deepseek.com/dsh-desk/bin/linux-x64/deepseek-harness-0.3.0-rc.3.20261216.7-linux-x86_64.AppImage and the develop URL https://download.deepseek.com/dsh-desk/bin/linux-x64/develop/deepseek-harness-0.4.0-alpha.1-linux-x86_64.AppImage",
+      "html_url": "https://github.com/deepseek-ai/deepseek-harness/issues/502",
+      "user": {
+        "login": "fixture-user"
+      },
+      "state": "open",
+      "pull_request": null
+    }
+  ]
+}
