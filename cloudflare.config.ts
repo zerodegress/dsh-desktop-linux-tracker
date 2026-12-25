@@ -4,6 +4,8 @@ function setting(name: string, fallback: string): string {
   return process.env[name] ?? fallback;
 }
 
+const kvId = setting("TRACKER_KV_ID", "00000000000000000000000000000000");
+
 export default defineConfig({
   worker: {
     name: "dsh-desktop-linux-tracker",
@@ -30,7 +32,7 @@ export default defineConfig({
       ISSUE_SEARCH: bindings.text(setting("TRACKER_ISSUE_SEARCH", "1")),
       RELEASE_MIN_DATE: bindings.text(setting("TRACKER_RELEASE_MIN_DATE", "2026-12-15T00:00:00.000Z")),
       TRACKER_KV: bindings.kv({
-        id: "00000000000000000000000000000000",
+        id: kvId,
       }),
       ASSETS: bindings.assets(),
     },

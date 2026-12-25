@@ -19,7 +19,7 @@ pnpm run test:live  # live smoke test against the official CDN and GitHub API
 pnpm run deploy     # build and deploy with cf
 ```
 
-Before deploying, sign in with `cf auth login` (or set `CLOUDFLARE_API_TOKEN`), create a KV namespace with `cf kv namespaces create --title TRACKER_KV`, and replace the placeholder id of `TRACKER_KV` in `cloudflare.config.ts`. Optional: set a GitHub token with `echo "$GITHUB_TOKEN" | cf workers secrets update GITHUB_TOKEN --worker dsh-desktop-linux-tracker --type secret_text`.
+Before deploying, sign in with `cf auth login` (or set `CLOUDFLARE_API_TOKEN`), create a KV namespace with `cf kv namespaces create --title TRACKER_KV`, and pass its id as `TRACKER_KV_ID` when deploying (the config keeps a placeholder fallback). Optional: set a GitHub token with `echo "$GITHUB_TOKEN" | cf workers secrets update GITHUB_TOKEN --worker dsh-desktop-linux-tracker --type secret_text`.
 
 ## API
 

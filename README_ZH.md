@@ -19,7 +19,7 @@ pnpm run test:live  # 对真实官方 CDN 与 GitHub API 的活体冒烟
 pnpm run deploy     # 构建并部署到 Cloudflare Workers
 ```
 
-部署前需用 `cf auth login` 登录（或设置 `CLOUDFLARE_API_TOKEN`），用 `cf kv namespaces create --title TRACKER_KV` 创建 KV namespace，并把 `cloudflare.config.ts` 中 `TRACKER_KV` 的占位 id 替换为真实 id；可选：用 `echo "$GITHUB_TOKEN" | cf workers secrets update GITHUB_TOKEN --worker dsh-desktop-linux-tracker --type secret_text` 配置 GitHub Token。
+部署前需用 `cf auth login` 登录（或设置 `CLOUDFLARE_API_TOKEN`），用 `cf kv namespaces create --title TRACKER_KV` 创建 KV namespace，并在部署时把它的 id 通过 `TRACKER_KV_ID` 传入（配置里保留占位回退值）；可选：用 `echo "$GITHUB_TOKEN" | cf workers secrets update GITHUB_TOKEN --worker dsh-desktop-linux-tracker --type secret_text` 配置 GitHub Token。
 
 ## API
 
