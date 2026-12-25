@@ -21,8 +21,8 @@ import type {
   VersionsResponse,
 } from '../../../src/shared/api';
 import type { TrackerState } from '../../../src/shared/types';
-import type { Env, FetchLike, WorkerDeps } from '../../../src/worker/env';
-import { handleRequest, resetWorkerRuntimeForTests } from '../../../src/worker/index';
+import type { Env, WorkerDeps } from '../../../src/worker/env';
+import { handleRequest, handleScheduled, resetWorkerRuntimeForTests } from '../../../src/worker/index';
 import {
   CDN_BASE,
   FEED_VERSION,
@@ -856,64 +856,50 @@ describe('state lifecycle, KV fallback and refresh', () => {
     expect(alpha.size).toBe(411320769);
   });
 
-  it('serves stale state immediately and refreshes once via waitUntil (deduped)', async () => {
-    const kv = new MemoryKvClass(makeState({ updated_at: '2026-12-24T22:00:00.000Z', builds: [makeBuild({ channel: 'nightly', version: ALPHA })] }));
-    const env = baseEnv(kv, { SYNC_INTERVAL_MINUTES: '30' });
+  it('serves stale state without triggering background refresh from requests', async () => {
+    const updatedAt = '2026-12-24T22:00:00.000Z';
+    const kv = new MemoryKvClass(makeState({ updated_at: updatedAt, builds: [makeBuild({ channel: 'nightly', version: ALPHA })] }));
+    const env = baseEnv(kv);
     const ctx = createCtx();
     const upstream = createUpstreamMock({ nightlyVersion: '0.5.0', developVersion: '0.5.0' });
-    let releaseGate: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-      releaseGate = () => resolve();
-    });
-    const fetchWithGate: FetchLike = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith('/feeds/linux-x64/nightly-linux.yml')) await gate;
-      return upstream.fetch(input, init);
-    };
-    const deps: WorkerDeps = { now: () => NOW, fetch: fetchWithGate };
+    const deps: WorkerDeps = { now: () => NOW, fetch: upstream.fetch };
 
     const first = await handleRequest(makeRequest(apiPath('/nightly/latest')), env, ctx.ctx, deps);
     expect(await first.text()).toBe(`${ALPHA}\n`);
-    expect(ctx.pending).toHaveLength(1);
     const second = await handleRequest(makeRequest(apiPath('/nightly/latest')), env, ctx.ctx, deps);
     expect(await second.text()).toBe(`${ALPHA}\n`);
-    expect(ctx.pending).toHaveLength(2);
-
-    must(releaseGate, 'release gate')();
-    await ctx.settle();
-    expect(upstream.urls('GET').filter((url) => url.endsWith('/feeds/linux-x64/nightly-linux.yml'))).toHaveLength(1);
-    const saved = JSON.parse(must(kv.store.get('state'), 'kv state')) as TrackerState;
-    expect(saved.updated_at).toBe(NOW_ISO);
-    expect(saved.last_sync?.trigger).toBe('request');
-    expect(saved.sync_history).toHaveLength(1);
-    const nightlyLatest = must(saved.builds.find((build) => build.channel === 'nightly' && build.feed_state === 'current'));
-    expect(nightlyLatest.version).toBe('0.5.0');
-
-    const third = await handleRequest(makeRequest(apiPath('/nightly/latest')), env, ctx.ctx, deps);
-    expect(await third.text()).toBe('0.5.0\n');
     expect(ctx.pending).toHaveLength(0);
+    expect(upstream.calls).toHaveLength(0);
+    expect(kv.writes).toBe(0);
+    const saved = JSON.parse(must(kv.store.get('state'), 'kv state')) as TrackerState;
+    expect(saved.updated_at).toBe(updatedAt);
+    expect(saved.sync_history).toHaveLength(0);
   });
 
-  it('SYNC_INTERVAL_MINUTES=0 refreshes after every request once state exists', async () => {
+  it('updates state only through the scheduled sync after the cold start', async () => {
     const kv = new MemoryKvClass();
-    const env = baseEnv(kv, { SYNC_INTERVAL_MINUTES: '0' });
+    const env = baseEnv(kv);
     const ctx = createCtx();
     const upstream = createUpstreamMock();
     const deps: WorkerDeps = { now: () => NOW, fetch: upstream.fetch };
     const cold = await handleRequest(makeRequest(apiPath('/nightly/latest')), env, ctx.ctx, deps);
     expect(await cold.text()).toBe(`${ALPHA}\n`);
     expect(ctx.pending).toHaveLength(0);
-    const feedCallsAfterCold = upstream.urls('GET').filter((url) => url.includes('/feeds/linux-x64/')).length;
-    expect(feedCallsAfterCold).toBe(3);
+    expect(kv.writes).toBe(1);
+    const callsAfterCold = upstream.calls.length;
 
     const warm = await handleRequest(makeRequest(apiPath('/nightly/latest')), env, ctx.ctx, deps);
-    expect(warm.status).toBe(200);
     expect(await warm.text()).toBe(`${ALPHA}\n`);
-    expect(ctx.pending).toHaveLength(1);
+    expect(upstream.calls.length).toBe(callsAfterCold);
+    expect(kv.writes).toBe(1);
+
+    await expect(handleScheduled(env, ctx.ctx, deps)).resolves.toBeUndefined();
     await ctx.settle();
-    expect(upstream.urls('GET').filter((url) => url.includes('/feeds/linux-x64/')).length).toBe(6);
+    expect(upstream.calls.length).toBeGreaterThan(callsAfterCold);
+    expect(kv.writes).toBe(2);
     const saved = JSON.parse(must(kv.store.get('state'), 'kv state')) as TrackerState;
     expect(saved.sync_history).toHaveLength(2);
+    expect(saved.last_sync?.trigger).toBe('scheduled');
   });
 
   it('falls back to module memory when TRACKER_KV is absent or failing', async () => {
@@ -935,7 +921,7 @@ describe('state lifecycle, KV fallback and refresh', () => {
     const kv = new MemoryKvClass();
     kv.failGet = true;
     kv.failPut = true;
-    const failingEnv = baseEnv(kv, { SYNC_INTERVAL_MINUTES: '0' });
+    const failingEnv = baseEnv(kv);
     const failingCtx = createCtx();
     const failingUpstream = createUpstreamMock();
     const failingDeps: WorkerDeps = { now: () => NOW, fetch: failingUpstream.fetch };
@@ -947,14 +933,11 @@ describe('state lifecycle, KV fallback and refresh', () => {
 
     kv.failGet = false;
     kv.failPut = false;
-    const refresh = await handleRequest(makeRequest(API_PREFIX), failingEnv, failingCtx.ctx, failingDeps);
-    expect((await readJson<OverviewResponse>(refresh)).stats.stored_source).toBe('memory');
-    expect(failingCtx.pending).toHaveLength(1);
+    await expect(handleScheduled(failingEnv, failingCtx.ctx, failingDeps)).resolves.toBeUndefined();
     await failingCtx.settle();
     expect(kv.store.has('state')).toBe(true);
     const afterRecovery = await handleRequest(makeRequest(API_PREFIX), failingEnv, failingCtx.ctx, failingDeps);
     expect((await readJson<OverviewResponse>(afterRecovery)).stats.stored_source).toBe('kv');
-    await failingCtx.settle();
   });
 
   it('falls back to memory when KV reads start failing after a successful sync', async () => {

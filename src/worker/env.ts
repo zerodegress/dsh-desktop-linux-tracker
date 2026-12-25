@@ -24,7 +24,6 @@ export interface Env {
   GITHUB_TOKEN?: string;
   GITHUB_SEARCH_QUERY?: string;
   PROBE_BUDGET?: string;
-  SYNC_INTERVAL_MINUTES?: string;
   RELEASE_MIN_DATE?: string;
   ISSUE_SEARCH?: string;
   SITE_ORIGIN?: string;
@@ -42,7 +41,6 @@ export interface WorkerDeps {
 }
 
 export const DEFAULT_PROBE_BUDGET = 20;
-export const DEFAULT_SYNC_INTERVAL_MINUTES = 30;
 export const MAX_SUBREQUESTS = 45;
 export const FIXED_SUBREQUEST_RESERVE = 13;
 export const MAX_EFFECTIVE_PROBE_BUDGET = MAX_SUBREQUESTS - FIXED_SUBREQUEST_RESERVE;
@@ -56,7 +54,6 @@ export interface WorkerConfig {
   githubSearchQuery: string;
   probeBudget: number;
   effectiveProbeBudget: number;
-  syncIntervalMinutes: number;
   releaseMinDate: string;
   releaseMinDateMs: number;
   issueSearch: boolean;
@@ -140,11 +137,6 @@ export function resolveConfig(env: Env): WorkerConfig {
   const githubRepo = normalizeRepo(env.GITHUB_REPO);
   const githubSearchQuery = readString(env.GITHUB_SEARCH_QUERY) ?? DEFAULT_GITHUB_SEARCH_QUERY;
   const probeBudget = readNonNegativeNumber(env.PROBE_BUDGET, DEFAULT_PROBE_BUDGET, true);
-  const syncIntervalMinutes = readNonNegativeNumber(
-    env.SYNC_INTERVAL_MINUTES,
-    DEFAULT_SYNC_INTERVAL_MINUTES,
-    false,
-  );
   const minDate = readMinDate(env.RELEASE_MIN_DATE);
   const issueRaw = readString(env.ISSUE_SEARCH);
   const issueSearch = issueRaw === null ? true : issueRaw !== '0';
@@ -156,7 +148,6 @@ export function resolveConfig(env: Env): WorkerConfig {
     githubSearchQuery,
     probeBudget,
     effectiveProbeBudget: Math.min(probeBudget, MAX_EFFECTIVE_PROBE_BUDGET),
-    syncIntervalMinutes,
     releaseMinDate: minDate.iso,
     releaseMinDateMs: minDate.ms,
     issueSearch,

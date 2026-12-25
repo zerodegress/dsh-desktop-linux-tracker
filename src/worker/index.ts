@@ -99,13 +99,6 @@ function resolveChannel(raw: string): ChannelResolution {
   };
 }
 
-function isStale(state: TrackerState, now: Date, cfg: WorkerConfig): boolean {
-  if (cfg.syncIntervalMinutes <= 0) return true;
-  const updatedMs = Date.parse(state.updated_at);
-  if (!Number.isFinite(updatedMs)) return true;
-  return now.getTime() - updatedMs > cfg.syncIntervalMinutes * 60_000;
-}
-
 async function loadStateForRequest(
   request: Request,
   env: Env,
@@ -117,14 +110,6 @@ async function loadStateForRequest(
   const nowIso = now.toISOString();
   const initial = await loadState(env, cfg, nowIso);
   if (initial.state !== null) {
-    if (isStale(initial.state, now, cfg)) {
-      const refresh = syncTracker(env, ctx, 'request', now, deps).catch(() => undefined);
-      try {
-        ctx.waitUntil(refresh);
-      } catch {
-        await refresh;
-      }
-    }
     return {
       ok: true,
       context: { state: initial.state, source: initial.source, origin: resolveOrigin(cfg, request.url) },

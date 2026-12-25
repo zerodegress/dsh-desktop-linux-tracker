@@ -9,7 +9,6 @@ export function e2eVars(mock) {
     GITHUB_API_ORIGIN: mock.origin,
     GITHUB_REPO: MOCK_REPO,
     PROBE_BUDGET: '20',
-    SYNC_INTERVAL_MINUTES: '30',
     ISSUE_SEARCH: '1',
     RELEASE_MIN_DATE: '2026-12-15T00:00:00.000Z',
   };

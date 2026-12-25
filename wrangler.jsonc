@@ -27,7 +27,6 @@
     "GITHUB_API_ORIGIN": "https://api.github.com",
     "GITHUB_REPO": "deepseek-ai/deepseek-harness",
     "PROBE_BUDGET": "20",
-    "SYNC_INTERVAL_MINUTES": "30",
     "ISSUE_SEARCH": "1",
     "RELEASE_MIN_DATE": "2026-12-15T00:00:00.000Z"
   }
