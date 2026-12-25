@@ -123,6 +123,8 @@ async function runSync(
   const fetchFn: FetchLike = deps.fetch ?? ((input, init) => fetch(input, init));
   const loaded = await loadState(env, cfg, nowIso);
   const state = loaded.state === null ? createEmptyState(cfg, nowIso) : cloneJson(loaded.state);
+  const feedCache = state.feed_cache ?? {};
+  state.feed_cache = feedCache;
   const report: SyncReport = {
     started_at: nowIso,
     finished_at: nowIso,
@@ -144,16 +146,28 @@ async function runSync(
   };
 
   const feedResults = await Promise.all(
-    TRACKED_CHANNELS.map(async (channel: TrackedChannel) => ({
-      channel,
-      result: await fetchFeed(trackedFetch, cfg, channel, nowIso),
-    })),
+    TRACKED_CHANNELS.map(async (channel: TrackedChannel) => {
+      const previousView = state.feeds[channel];
+      const cachedEntry = feedCache[channel];
+      const cached = cachedEntry !== undefined && previousView.status === 'ok' && previousView.version !== null
+        ? { view: previousView, cache: cachedEntry }
+        : null;
+      return {
+        channel,
+        result: await fetchFeed(trackedFetch, cfg, channel, nowIso, cached),
+      };
+    }),
   );
   const feedMeta = new Map<TrackedChannel, FeedFetchResult>();
   for (const { channel, result } of feedResults) {
     state.feeds[channel] = result.view;
     feedMeta.set(channel, result);
     report.feeds.push({ channel, status: result.view.status, version: result.view.version });
+    if (result.view.status === 'ok' && result.raw !== null) {
+      feedCache[channel] = { raw: result.raw, path: result.path, sha512_top: result.sha512Top };
+    } else {
+      delete feedCache[channel];
+    }
     if (result.view.status === 'error') {
       report.errors.push(`feed ${channel}: ${result.view.error ?? 'error'}`);
     }
@@ -177,16 +191,21 @@ async function runSync(
     if (outcome.status === 'missing' && previous !== 'missing') missingVersions.add(latest.version);
   }
 
-  const githubResult = await fetchGithubReleases(trackedFetch, cfg);
+  const githubResult = await fetchGithubReleases(trackedFetch, cfg, state.github);
   if (githubResult.ok) {
-    let releases = githubResult.releases;
+    let releases = githubResult.notModified ? (state.github?.releases ?? []) : githubResult.releases;
     const canSpendTagCall =
       calls.count + 1 + (cfg.issueSearch ? 1 : 0) + MAX_REVERIFY + cfg.effectiveProbeBudget <= MAX_SUBREQUESTS;
     if (canSpendTagCall) {
       const tags = await fetchGithubTags(trackedFetch, cfg);
       if (tags !== null) releases = mergeGithubTags(releases, tags, cfg);
     }
-    state.github = { fetched_at: nowIso, repo: cfg.githubRepo, releases };
+    state.github = {
+      fetched_at: nowIso,
+      repo: cfg.githubRepo,
+      releases,
+      etag: githubResult.etag ?? state.github?.etag ?? null,
+    };
     report.github = { ok: true, releases: releases.length, error: null };
   } else {
     const error = githubResult.error ?? 'GitHub request failed';

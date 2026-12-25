@@ -1,5 +1,5 @@
 import { APPIMAGE_URL_PATTERN } from '../shared/constants';
-import type { Channel, StoredBuild, StoredGithubRelease, TrackerState } from '../shared/types';
+import type { Channel, StoredBuild, StoredGithub, StoredGithubRelease, TrackerState } from '../shared/types';
 import type { FetchLike, WorkerConfig } from './env';
 import { GITHUB_USER_AGENT } from './env';
 import { errorMessage, isRecord, parseTimeMs } from './util';
@@ -37,36 +37,62 @@ export function mapGithubRelease(item: unknown): StoredGithubRelease | null {
 
 export interface GithubFetchResult {
   ok: boolean;
+  notModified: boolean;
   releases: StoredGithubRelease[];
+  etag: string | null;
   error: string | null;
 }
 
-export async function fetchGithubReleases(fetchFn: FetchLike, cfg: WorkerConfig): Promise<GithubFetchResult> {
+function githubFailure(error: string): GithubFetchResult {
+  return { ok: false, notModified: false, releases: [], etag: null, error };
+}
+
+export async function fetchGithubReleases(
+  fetchFn: FetchLike,
+  cfg: WorkerConfig,
+  cached: StoredGithub | null = null,
+): Promise<GithubFetchResult> {
   const releases: StoredGithubRelease[] = [];
+  const cachedEtag = cached !== null && typeof cached.etag === 'string' && cached.etag !== '' && cached.releases.length > 0
+    ? cached.etag
+    : null;
+  let etag: string | null = null;
   for (let page = 1; page <= MAX_RELEASE_PAGES; page += 1) {
     const query = page === 1 ? '?per_page=100' : `?per_page=100&page=${page}`;
     const url = `${cfg.githubApiOrigin}/repos/${cfg.githubRepo}/releases${query}`;
+    const headers = githubHeaders(cfg);
+    if (page === 1 && cachedEtag !== null) headers['if-none-match'] = cachedEtag;
     let response: Response;
     try {
-      response = await fetchFn(url, { headers: githubHeaders(cfg) });
+      response = await fetchFn(url, { headers });
     } catch (error) {
-      return { ok: false, releases: [], error: errorMessage(error) };
+      return githubFailure(errorMessage(error));
     }
-    if (response.status !== 200) return { ok: false, releases: [], error: `HTTP ${response.status}` };
+    if (page === 1 && cachedEtag !== null && response.status === 304) {
+      return {
+        ok: true,
+        notModified: true,
+        releases: [],
+        etag: response.headers.get('etag') ?? cachedEtag,
+        error: null,
+      };
+    }
+    if (response.status !== 200) return githubFailure(`HTTP ${response.status}`);
+    if (page === 1) etag = response.headers.get('etag');
     let data: unknown;
     try {
       data = await response.json();
     } catch (error) {
-      return { ok: false, releases: [], error: `invalid releases JSON: ${errorMessage(error)}` };
+      return githubFailure(`invalid releases JSON: ${errorMessage(error)}`);
     }
-    if (!Array.isArray(data)) return { ok: false, releases: [], error: 'GitHub releases response is not an array' };
+    if (!Array.isArray(data)) return githubFailure('GitHub releases response is not an array');
     for (const item of data) {
       const mapped = mapGithubRelease(item);
       if (mapped !== null) releases.push(mapped);
     }
     if (data.length < RELEASES_PER_PAGE) break;
   }
-  return { ok: true, releases, error: null };
+  return { ok: true, notModified: false, releases, etag, error: null };
 }
 
 export async function fetchGithubTags(fetchFn: FetchLike, cfg: WorkerConfig): Promise<unknown[] | null> {

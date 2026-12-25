@@ -5,6 +5,7 @@ import type {
   BuildStatus,
   BuildVerification,
   Channel,
+  FeedCache,
   FeedView,
   GithubLink,
   ProbeCacheEntry,
@@ -41,6 +42,7 @@ export function createEmptyState(cfg: WorkerConfig, nowIso: string): TrackerStat
     builds: [],
     github: null,
     last_sync: null,
+    feed_cache: {},
     probe_cache: {},
     sync_history: [],
   };
@@ -168,7 +170,25 @@ function normalizeGithub(value: unknown): StoredGithub | null {
       assets_count: typeof item.assets_count === 'number' && Number.isFinite(item.assets_count) ? item.assets_count : 0,
     });
   }
-  return { fetched_at: value.fetched_at, repo: value.repo, releases };
+  const github: StoredGithub = { fetched_at: value.fetched_at, repo: value.repo, releases };
+  if (typeof value.etag === 'string') github.etag = value.etag;
+  else if (value.etag === null) github.etag = null;
+  return github;
+}
+
+function normalizeFeedCache(value: unknown): Partial<Record<TrackedChannel, FeedCache>> {
+  const cache: Partial<Record<TrackedChannel, FeedCache>> = {};
+  if (!isRecord(value)) return cache;
+  for (const channel of TRACKED_CHANNELS) {
+    const entry = value[channel];
+    if (!isRecord(entry) || typeof entry.raw !== 'string') continue;
+    cache[channel] = {
+      raw: entry.raw,
+      path: isNullableString(entry.path) ? entry.path : null,
+      sha512_top: isNullableString(entry.sha512_top) ? entry.sha512_top : null,
+    };
+  }
+  return cache;
 }
 
 function normalizeProbeCache(value: unknown): Record<string, ProbeCacheEntry> {
@@ -205,6 +225,7 @@ export function normalizeState(raw: TrackerState, cfg: WorkerConfig, nowIso: str
     builds,
     github: normalizeGithub(raw.github),
     last_sync: isRecord(raw.last_sync) ? (raw.last_sync as unknown as SyncReport) : null,
+    feed_cache: normalizeFeedCache(raw.feed_cache),
     probe_cache: normalizeProbeCache(raw.probe_cache),
     sync_history: syncHistory,
   };

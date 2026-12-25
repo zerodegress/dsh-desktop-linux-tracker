@@ -101,6 +101,10 @@ export async function startMockUpstream({ fixturesDir = FIXTURES_DIR } = {}) {
     if (pathname === `/repos/${MOCK_REPO}/releases`) {
       if (method !== 'GET' && method !== 'HEAD') { sendJson(405, { message: 'Method Not Allowed' }); return; }
       const page = Number(url.searchParams.get('page') ?? '1');
+      if (page === 1 && req.headers['if-none-match'] === '"gh-releases-page-1"') {
+        send(304, { 'ETag': '"gh-releases-page-1"' });
+        return;
+      }
       sendJson(200, page > 1 ? [] : releases, { 'ETag': '"gh-releases-page-1"' });
       return;
     }

@@ -785,6 +785,7 @@ async function main() {
       deepEq(latestHeads.toSorted(), [alphaPaths.develop, alphaPaths.nightly].toSorted(), 'latest builds re-verified once each');
       eq(cats.feeds.length, 3, 'second sync feed count');
       eq(cats.releases.length, 1, 'second sync releases count');
+      eq(cats.releases[0]?.headers['if-none-match'], '"gh-releases-page-1"', 'second sync releases conditional header');
       eq(cats.search.length, 1, 'second sync search count');
       ok(cats.tags.length <= 1, 'second sync tags count <= 1');
       eq(cats.other.length, 0, `second sync stray mock requests: ${short(cats.other.map((r) => `${r.method} ${r.path}`))}`);

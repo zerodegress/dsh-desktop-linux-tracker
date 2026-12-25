@@ -21,6 +21,7 @@ import {
   appImageUrl,
   apiPath,
   baseEnv,
+  buildFeedYaml,
   createCtx,
   createMockFetch,
   createUpstreamMock,
@@ -96,6 +97,10 @@ describe('syncTracker first sync', () => {
     expect(state.github?.repo).toBe(GITHUB_REPO);
     expect(state.github?.fetched_at).toBe(NOW_ISO);
     expect(state.github?.releases).toHaveLength(6);
+    expect(typeof state.github?.etag).toBe('string');
+    expect(state.feed_cache?.nightly).toEqual({ raw: buildFeedYaml({ channel: 'nightly' }), path: null, sha512_top: null });
+    expect(state.feed_cache?.develop).toEqual({ raw: buildFeedYaml({ channel: 'develop' }), path: null, sha512_top: null });
+    expect(state.feed_cache?.stable).toBeUndefined();
 
     expect(state.feeds.nightly).toMatchObject({
       channel: 'nightly',
@@ -319,16 +324,27 @@ describe('syncTracker repeated and partial-failure runs', () => {
     expect(first.new_versions).toEqual([ALPHA, HIDDEN_VERSION]);
     const callsAfterFirst = upstream.calls.length;
     expect(callsAfterFirst).toBeLessThanOrEqual(45);
+    const firstState = savedState(kv);
+    const firstEtag = firstState.github?.etag;
+    expect(typeof firstEtag).toBe('string');
 
     const secondDeps: WorkerDeps = { now: () => NOW2, fetch: upstream.fetch };
     const second = await syncTracker(env, ctx.ctx, 'scheduled', NOW2, secondDeps);
     expect(second.new_versions).toEqual([]);
     expect(second.missing_versions).toEqual([]);
     expect(second.errors).toEqual([]);
+    expect(second.github).toEqual({ ok: true, releases: 6, error: null });
     expect(second.probes).toEqual({ attempted: 20, found: 0, budget: 20 });
     expect(upstream.calls.length - callsAfterFirst).toBeLessThanOrEqual(45);
+    const releaseCalls = upstream.calls.filter((call) => call.url === `${GITHUB_ORIGIN}/repos/${GITHUB_REPO}/releases?per_page=100`);
+    expect(releaseCalls).toHaveLength(2);
+    expect(releaseCalls[0]?.headers['if-none-match']).toBeUndefined();
+    expect(releaseCalls[1]?.headers['if-none-match']).toBe(firstEtag);
 
     const state = savedState(kv);
+    expect(state.github?.etag).toBe(firstEtag);
+    expect(state.github?.releases).toHaveLength(6);
+    expect(state.github?.fetched_at).toBe(NOW2_ISO);
     expect(state.updated_at).toBe(NOW2_ISO);
     expect(state.sync_history).toHaveLength(2);
     expect(second.started_at).toBe(NOW2_ISO);

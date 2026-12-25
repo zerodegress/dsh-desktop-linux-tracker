@@ -10,6 +10,7 @@ import {
   buildFeedYaml,
   configFor,
   createMockFetch,
+  makeFeedView,
   must,
 } from './helpers';
 
@@ -44,6 +45,34 @@ describe('parseFeedYaml', () => {
     expect(value.release_date).toBeNull();
     expect(value.path).toBeNull();
     expect(value.sha512).toBeNull();
+  });
+
+  it('parses the official folded-scalar layout with quoted dates and unknown extra fields', () => {
+    const raw = [
+      'version: 0.4.0-alpha.1',
+      'files:',
+      '  - url: >-',
+      `      ${appImageUrl(FEED_VERSION, 'nightly')}`,
+      '    sha512: >-',
+      '      file-sha512',
+      '    size: 411320769',
+      '    blockMapSize: 427973',
+      'path: >-',
+      `  ${appImageUrl(FEED_VERSION, 'nightly')}`,
+      'sha512: >-',
+      '  top-sha',
+      "releaseDate: '2026-12-23T13:24:42.988Z'",
+      'stagingPercentage: 100',
+    ].join('\n');
+    const value = parsedValue(raw);
+    expect(value.version).toBe(FEED_VERSION);
+    expect(value.files).toEqual([
+      { url: appImageUrl(FEED_VERSION, 'nightly'), sha512: 'file-sha512', size: 411320769 },
+    ]);
+    expect(value.path).toBe(appImageUrl(FEED_VERSION, 'nightly'));
+    expect(value.sha512).toBe('top-sha');
+    expect(value.release_date).toBe('2026-12-23T13:24:42.988Z');
+    expect(value.staging_percentage).toBe(100);
   });
 
   it('reads numeric strings for stagingPercentage', () => {
@@ -93,6 +122,67 @@ describe('fetchFeed', () => {
     expect(result.view.files).toHaveLength(1);
     expect(result.path).toBeNull();
     expect(result.sha512Top).toBeNull();
+    expect(result.raw).toBe(yaml);
+  });
+
+  it('reuses the cached snapshot without parsing when the raw feed text is unchanged', async () => {
+    const raw = 'not: [valid yaml';
+    const previous = makeFeedView('nightly', {
+      status: 'ok',
+      http_status: 200,
+      version: FEED_VERSION,
+      release_date: '2026-12-23T13:24:42.988Z',
+      staging_percentage: 100,
+      files: [{ url: appImageUrl(FEED_VERSION, 'nightly'), sha512: 'cached-sha', size: 123 }],
+      fetched_at: '2026-12-24T00:00:00.000Z',
+      last_modified: 'old-last-modified',
+      etag: '"old"',
+      error: null,
+    });
+    const mock = createMockFetch(() =>
+      new Response(raw, {
+        status: 200,
+        headers: { 'last-modified': 'Wed, 23 Dec 2026 13:24:42 GMT', etag: '"new"' },
+      }),
+    );
+    const result = await fetchFeed(mock.fetch, configFor(), 'nightly', NOW_ISO, {
+      view: previous,
+      cache: { raw, path: 'cached-path', sha512_top: 'cached-top' },
+    });
+    expect(result.view).toMatchObject({
+      channel: 'nightly',
+      status: 'ok',
+      http_status: 200,
+      version: FEED_VERSION,
+      fetched_at: NOW_ISO,
+      last_modified: 'Wed, 23 Dec 2026 13:24:42 GMT',
+      etag: '"new"',
+      error: null,
+    });
+    expect(result.view.files).toEqual(previous.files);
+    expect(result.path).toBe('cached-path');
+    expect(result.sha512Top).toBe('cached-top');
+    expect(result.raw).toBe(raw);
+  });
+
+  it('parses again when the raw feed text changes and returns raw null on failures', async () => {
+    const previous = makeFeedView('nightly', { status: 'ok', version: FEED_VERSION, files: [] });
+    const fresh = buildFeedYaml({ channel: 'nightly', version: '0.5.0' });
+    const changed = createMockFetch(() => new Response(fresh, { status: 200 }));
+    const parsed = await fetchFeed(changed.fetch, configFor(), 'nightly', NOW_ISO, {
+      view: previous,
+      cache: { raw: buildFeedYaml({ channel: 'nightly' }), path: null, sha512_top: null },
+    });
+    expect(parsed.view).toMatchObject({ status: 'ok', version: '0.5.0' });
+    expect(parsed.raw).toBe(fresh);
+
+    const bad = createMockFetch(() => new Response('version: [oops', { status: 200 }));
+    const failed = await fetchFeed(bad.fetch, configFor(), 'nightly', NOW_ISO, {
+      view: previous,
+      cache: { raw: 'previous', path: null, sha512_top: null },
+    });
+    expect(failed.view.status).toBe('error');
+    expect(failed.raw).toBeNull();
   });
 
   it('maps 404 to missing and other non-200 to error without throwing', async () => {

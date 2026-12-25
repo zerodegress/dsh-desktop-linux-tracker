@@ -109,7 +109,9 @@ describe('fetchGithubReleases', () => {
     const page1Fail = createMockFetch(() => jsonBody({ message: 'boom' }, 500));
     expect(await fetchGithubReleases(page1Fail.fetch, configFor())).toEqual({
       ok: false,
+      notModified: false,
       releases: [],
+      etag: null,
       error: 'HTTP 500',
     });
 
@@ -117,8 +119,42 @@ describe('fetchGithubReleases', () => {
       url.includes('page=2') ? jsonBody({ message: 'boom' }, 403) : jsonBody(rawReleases(100))
     ));
     const result = await fetchGithubReleases(page2Fail.fetch, configFor());
-    expect(result).toEqual({ ok: false, releases: [], error: 'HTTP 403' });
+    expect(result).toEqual({ ok: false, notModified: false, releases: [], etag: null, error: 'HTTP 403' });
     expect(page2Fail.calls).toHaveLength(2);
+  });
+
+  it('captures ETag on 200 and omits If-None-Match without cached releases', async () => {
+    const mock = createMockFetch(() => jsonBody(rawReleases(2), 200, { etag: '"gh-1"' }));
+    const result = await fetchGithubReleases(mock.fetch, configFor());
+    expect(result).toMatchObject({ ok: true, notModified: false, etag: '"gh-1"', error: null });
+    expect(result.releases).toHaveLength(2);
+    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls[0]?.headers['if-none-match']).toBeUndefined();
+  });
+
+  it('sends If-None-Match for cached releases and reports notModified on 304', async () => {
+    const cached = {
+      fetched_at: '2026-12-25T00:00:00.000Z',
+      repo: GITHUB_REPO,
+      releases: [makeRelease()],
+      etag: '"gh-1"',
+    };
+    const mock = createMockFetch(() => new Response(null, { status: 304, headers: { etag: '"gh-1"' } }));
+    const result = await fetchGithubReleases(mock.fetch, configFor(), cached);
+    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls[0]?.headers['if-none-match']).toBe('"gh-1"');
+    expect(result).toEqual({ ok: true, notModified: true, releases: [], etag: '"gh-1"', error: null });
+  });
+
+  it('treats an unexpected 304 without cached ETag as an HTTP failure', async () => {
+    const mock = createMockFetch(() => new Response(null, { status: 304 }));
+    expect(await fetchGithubReleases(mock.fetch, configFor())).toEqual({
+      ok: false,
+      notModified: false,
+      releases: [],
+      etag: null,
+      error: 'HTTP 304',
+    });
   });
 
   it('reports non-array JSON and network exceptions', async () => {
@@ -130,7 +166,9 @@ describe('fetchGithubReleases', () => {
     });
     expect(await fetchGithubReleases(throwing.fetch, configFor())).toEqual({
       ok: false,
+      notModified: false,
       releases: [],
+      etag: null,
       error: 'dns failure',
     });
   });

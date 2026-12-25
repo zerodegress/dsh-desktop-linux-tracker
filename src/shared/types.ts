@@ -38,6 +38,13 @@ export interface FeedView {
   error: string | null;
 }
 
+/** Cached raw feed response and parse metadata used to skip unchanged YAML parsing. */
+export interface FeedCache {
+  raw: string;
+  path: string | null;
+  sha512_top: string | null;
+}
+
 export interface BuildVerification {
   status: BuildStatus;
   http_status: number | null;
@@ -91,6 +98,7 @@ export interface StoredGithub {
   fetched_at: string;
   repo: string;
   releases: StoredGithubRelease[];
+  etag?: string | null;
 }
 
 export interface ProbeCacheEntry {
@@ -119,6 +127,7 @@ export interface TrackerState {
   builds: StoredBuild[];
   github: StoredGithub | null;
   last_sync: SyncReport | null;
+  feed_cache?: Partial<Record<TrackedChannel, FeedCache>>;
   probe_cache: Record<string, ProbeCacheEntry>;
   sync_history: SyncReport[];
 }

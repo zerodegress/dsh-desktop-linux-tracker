@@ -2,6 +2,7 @@ import { API_PREFIX, SEED_BUILDS, cdnAppImageUrl } from '../../../src/shared/con
 import type {
   BuildSource,
   Channel,
+  FeedCache,
   FeedView,
   ProbeCacheEntry,
   StoredBuild,
@@ -163,7 +164,6 @@ export function baseEnv(kv?: MemoryKv, overrides: Partial<Env> = {}): Env {
     GITHUB_API_ORIGIN: GITHUB_ORIGIN,
     GITHUB_REPO,
     PROBE_BUDGET: '20',
-    SYNC_INTERVAL_MINUTES: '30',
     RELEASE_MIN_DATE: '2026-12-15T00:00:00.000Z',
     ISSUE_SEARCH: '1',
     ...overrides,
@@ -260,6 +260,7 @@ export interface StateOptions {
   builds?: StoredBuild[];
   github?: StoredGithub | null;
   feeds?: Partial<Record<TrackedChannel, FeedView>>;
+  feed_cache?: Partial<Record<TrackedChannel, FeedCache>>;
   updated_at?: string;
   created_at?: string;
   probe_cache?: Record<string, ProbeCacheEntry>;
@@ -278,6 +279,7 @@ export function makeState(options: StateOptions = {}): TrackerState {
   return {
     ...empty,
     feeds,
+    feed_cache: options.feed_cache ?? {},
     builds: options.builds ?? [],
     github: options.github ?? null,
     probe_cache: options.probe_cache ?? {},
@@ -363,6 +365,20 @@ export interface UpstreamMock extends MockFetch {
   options: UpstreamOptions;
 }
 
+function etagForValue(value: unknown): string {
+  const body = JSON.stringify(value);
+  let hash = 5381;
+  for (let index = 0; index < body.length; index += 1) hash = ((hash * 33) ^ body.charCodeAt(index)) >>> 0;
+  return `"mock-${hash.toString(16)}"`;
+}
+
+function jsonBodyWithEtag(value: unknown, etag: string): Response {
+  return new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { 'content-type': 'application/json', etag },
+  });
+}
+
 export function createUpstreamMock(overrides: Partial<UpstreamOptions> = {}): UpstreamMock {
   const options: UpstreamOptions = {
     nightlyVersion: FEED_VERSION,
@@ -433,7 +449,12 @@ export function createUpstreamMock(overrides: Partial<UpstreamOptions> = {}): Up
 
     if (url === `${GITHUB_ORIGIN}/repos/${GITHUB_REPO}/releases?per_page=100`) {
       if (options.githubStatus !== 200) return jsonBody({ message: 'error' }, options.githubStatus);
-      return jsonBody(releasesPage1());
+      const body = releasesPage1();
+      const etag = etagForValue(body);
+      if (new Headers(init?.headers).get('if-none-match') === etag) {
+        return new Response(null, { status: 304, headers: { etag } });
+      }
+      return jsonBodyWithEtag(body, etag);
     }
     if (url === `${GITHUB_ORIGIN}/repos/${GITHUB_REPO}/releases?per_page=100&page=2`) {
       if (options.githubStatus !== 200) return jsonBody({ message: 'error' }, options.githubStatus);
